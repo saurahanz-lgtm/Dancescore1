@@ -1,5 +1,6 @@
 {
   "hosting": {
+    "site": "dancescore-7022d",
     "public": ".",
     "ignore": [
       "firebase.json",
