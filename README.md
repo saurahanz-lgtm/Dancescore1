@@ -34,16 +34,21 @@ The client configuration is in `js/firebase.js` and points to the `dancescore-70
    ```
 
 4. Open the hosted site and register the first account.
-5. In Firestore Console, open `users/{that account's UID}` and change `role` from `pending` to `admin`. New registrations are pending and cannot access competition data until an admin assigns `judge` or `admin`.
-6. Sign in again. The administrator can then create competitions, categories, rounds, registrations, judge accounts/assignments, and publish results.
+5. In Firestore Console, open `users/{that account's UID}` and change `role` from `pending` to `admin`. New registrations are pending and cannot access role panels until an admin assigns a role.
+6. Everyone uses the same sign-in form. The assigned role selects the panel after sign-in.
 
 Deploying Firestore rules changes access to production data. Review `firestore.rules` and test the policy before deployment. Never promote an account to administrator unless its identity has been verified.
 
 ## Workflows
 
-- Email/password sign-in and pending-account approval.
-- Role-gated admin and judge areas.
+- Email/password sign-in and pending-account approval through one shared login form.
+- Role-specific panels and Firestore permissions:
+  - **Administrator (`admin`)**: system-wide access and user-role assignment.
+  - **Tournament Manager (`tournamentManager`)**: event setup, registrations, adjudicator assignments, QR check-in, results, and publication; cannot change user roles.
+  - **Adjudicator (`adjudicator`)**: assigned sessions, judging submissions, sync status, and published results. Existing `judge` profiles continue to work and display as Adjudicator.
+  - **Coach (`coach`)**: own couple registrations, pending-registration edits, and published results; cannot see other coaches' entries or approve registrations.
 - Competition, category, round, couple, and judge-assignment management.
+- Coaches can register couples from their panel; tournament managers approve or update entries from the event-management panel.
 - Judge submissions saved as immutable Firestore documents; a judge can submit once per assignment. Firestore local persistence queues writes while offline and synchronizes them when online.
 - QR registration tokens are stored as SHA-256 hashes, and check-in consumes each token transactionally.
 - Results are calculated from submissions, can be published to the public results page, and can be reviewed in the athlete passport.

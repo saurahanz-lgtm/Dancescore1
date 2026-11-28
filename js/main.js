@@ -33,17 +33,24 @@ import {
   calculateSkatingElimination,
   calculateSkatingSummary
 } from "./scoring.js";
+import {
+  canAccessPage,
+  canManageEvents,
+  isAdjudicator,
+  normalizeRole,
+  roleLabel
+} from "./roles.js";
 
 const names = {
   dashboard: "Dashboard",
   competitions: "Competitions",
   categories: "Categories & Rounds",
   couples: "Couples & Entries",
-  assignments: "Judge Assignments",
+  assignments: "Adjudicator Assignments",
   users: "User Accounts",
   passport: "Performance Passport",
   verification: "QR Verification",
-  judge: "Judge Workspace",
+  judge: "Adjudicator Workspace",
   sync: "Offline Sync Center",
   results: "Results & Rankings",
   viewer: "Public Viewer"
@@ -116,7 +123,7 @@ function renderAuthGate(message = "") {
     showGate(`<article class="auth-card"><div class="brand"><b class="logo">D</b><div><strong>DanceScore</strong><small>Account approval</small></div></div><h1>Waiting for access</h1><p>Your account is registered, but an administrator must assign your role before you can access competition data.</p><p class="auth-email">${escapeHtml(state.user.email)}</p><button class="outline wide" data-action="signout">Sign out</button></article>`);
     return;
   }
-  showGate(`<article class="auth-card"><div class="brand"><b class="logo">D</b><div><strong>DanceScore</strong><small>Competition Suite</small></div></div><h1>${authMode === "signin" ? "Sign in" : "Create account"}</h1><p>${authMode === "signin" ? "Sign in with your assigned account." : "New accounts require administrator approval."}</p><form id="authForm"><label>Email<input name="email" type="email" autocomplete="email" required></label><label>Password<input name="password" type="password" minlength="8" autocomplete="${authMode === "signin" ? "current-password" : "new-password"}" required></label>${authMode === "register" ? '<label>Display name<input name="displayName" autocomplete="name" required></label>' : ""}<button class="primary wide" type="submit">${authMode === "signin" ? "Sign in" : "Register"}</button></form><p class="auth-error" role="alert">${escapeHtml(message)}</p><button class="text-button" data-action="toggle-auth">${authMode === "signin" ? "Create an account" : "Already registered? Sign in"}</button><button class="outline wide" data-action="public-view">View published results</button></article>`);
+  showGate(`<article class="auth-card"><div class="brand"><b class="logo">D</b><div><strong>DanceScore</strong><small>Competition Suite</small></div></div><h1>${authMode === "signin" ? "Sign in" : "Create account"}</h1><p>${authMode === "signin" ? "Use one login. Your assigned role opens the correct panel automatically." : "New accounts require administrator approval before a role panel is available."}</p><form id="authForm"><label>Email<input name="email" type="email" autocomplete="email" required></label><label>Password<input name="password" type="password" minlength="8" autocomplete="${authMode === "signin" ? "current-password" : "new-password"}" required></label>${authMode === "register" ? '<label>Display name<input name="displayName" autocomplete="name" required></label>' : ""}<button class="primary wide" type="submit">${authMode === "signin" ? "Sign in" : "Register"}</button></form><p class="auth-error" role="alert">${escapeHtml(message)}</p><button class="text-button" data-action="toggle-auth">${authMode === "signin" ? "Create an account" : "Already registered? Sign in"}</button><button class="outline wide" data-action="public-view">View published results</button></article>`);
 }
 
 function humanAuthError(error) {
@@ -180,9 +187,9 @@ async function activateUser(user) {
       profile = await getDoc(profileRef);
     }
     state.profile = profile.data();
-    state.role = state.profile.role;
+    state.role = normalizeRole(state.profile.role);
     state.loadedUid = user.uid;
-    if (!["admin", "judge"].includes(state.role)) {
+    if (!canAccessPage(state.role, "dashboard")) {
       renderAuthGate();
       return;
     }
@@ -203,25 +210,28 @@ function stopSubscriptions() {
 
 function queryFor(name) {
   const source = collection(db, name);
-  if (state.role === "admin") return source;
+  if (canManageEvents(state.role)) return source;
   if (name === "publicResults") return source;
-  if (name === "users") return query(source, where("__name__", "==", state.user.uid));
-  if (name === "assignments") return query(source, where("judgeUid", "==", state.user.uid));
-  if (name === "submissions") return query(source, where("judgeUid", "==", state.user.uid));
-  if (["competitions", "categories", "couples", "rounds"].includes(name)) {
+  if (state.role === "coach" && name === "couples") return query(source, where("coachUid", "==", state.user.uid));
+  if (isAdjudicator(state.role) && name === "assignments") return query(source, where("judgeUid", "==", state.user.uid));
+  if (isAdjudicator(state.role) && name === "submissions") return query(source, where("judgeUid", "==", state.user.uid));
+  if (isAdjudicator(state.role) && ["competitions", "categories", "couples", "rounds"].includes(name)) {
     return query(source, where("assignedJudgeUids", "array-contains", state.user.uid));
   }
+  if (state.role === "coach" && ["competitions", "categories"].includes(name)) return source;
   return null;
 }
 
 function subscribeData() {
   stopSubscriptions();
   state.pendingWrites = 0;
-  const enabled = state.role === "admin"
+  const enabled = canManageEvents(state.role)
     ? collections
-    : state.role === "judge"
+    : isAdjudicator(state.role)
       ? ["competitions", "categories", "couples", "rounds", "assignments", "submissions", "publicResults"]
-      : ["publicResults"];
+      : state.role === "coach"
+        ? ["competitions", "categories", "couples", "publicResults"]
+        : ["publicResults"];
 
   for (const name of enabled) {
     const target = queryFor(name);
@@ -238,18 +248,24 @@ function subscribeData() {
 }
 
 function setNavigationAccess() {
-  const allowed = state.role === "admin"
-    ? Object.keys(names)
-    : state.role === "judge"
-      ? ["dashboard", "passport", "judge", "sync", "viewer"]
-      : ["viewer"];
+  const groupPages = {
+    overview: ["dashboard"],
+    competition: ["competitions", "categories", "couples", "assignments"],
+    athlete: ["passport", "verification"],
+    judging: ["judge", "sync"],
+    results: ["results", "viewer"],
+    admin: ["users"]
+  };
   document.querySelectorAll("#nav [data-page]").forEach(button => {
-    button.hidden = !allowed.includes(button.dataset.page);
+    button.hidden = !canAccessPage(state.role, button.dataset.page);
   });
-  if (state.role === "admin" && !document.querySelector('#nav [data-page="users"]')) {
-    document.getElementById("nav").insertAdjacentHTML("beforeend", '<p>ADMINISTRATION</p><button data-page="users">♙ User Accounts</button>');
-  }
-  document.querySelector(".profile").innerHTML = `<span class="avatar">${escapeHtml(displayName(state.user).slice(0, 2).toUpperCase())}</span><div><b>${escapeHtml(displayName(state.user))}</b><small>${escapeHtml(state.role)}</small></div><button class="text-button" data-action="signout">Sign out</button>`;
+  document.querySelectorAll("#nav [data-nav-group]").forEach(group => {
+    group.hidden = !groupPages[group.dataset.navGroup].some(page => canAccessPage(state.role, page));
+  });
+  const profileMarkup = `<span class="avatar">${escapeHtml(displayName(state.user).slice(0, 2).toUpperCase())}</span><div><b>${escapeHtml(state.user ? displayName(state.user) : "Public viewer")}</b><small>${escapeHtml(roleLabel(state.role))}</small></div>`;
+  document.querySelector(".profile").innerHTML = state.user
+    ? `${profileMarkup}<button class="text-button" data-action="signout">Sign out</button>`
+    : profileMarkup;
   document.querySelector(".mode").textContent = navigator.onLine ? "● Connected" : "● Offline";
 }
 
@@ -271,45 +287,64 @@ function rowActions(type, item) {
 }
 
 function renderDashboard() {
-  const stats = [
-    ["Competitions", records("competitions").length],
-    ["Registered couples", records("couples").length],
-    ["Judges", records("users").filter(user => user.role === "judge").length],
-    ["Pending sync", state.pendingWrites]
-  ];
-  setPage("dashboard", `<div class="heading"><div><small>LIVE WORKSPACE</small><h1>Welcome, ${escapeHtml(displayName(state.user))}</h1><p>Live records from Firebase Firestore.</p></div>${state.role === "admin" ? button("+ Create competition", "create", 'data-type="competition"') : ""}</div><div class="stats">${stats.map(([label, count]) => `<article><label>${label}</label><strong>${count}</strong></article>`).join("")}</div><div class="notice">Scoring mode and event rules are configured per competition. Review pending submissions before publishing results.</div><div class="shortcuts">${["competitions", "couples", "assignments", "results"].map(id => `<button data-goto="${id}"><b>${names[id]}</b><small>Open ${names[id].toLowerCase()}</small></button>`).join("")}</div>`);
+  const isManager = canManageEvents(state.role);
+  const stats = state.role === "coach"
+    ? [["My couples", records("couples").length], ["Pending registrations", records("couples").filter(couple => couple.status === "pending").length], ["Published results", records("publicResults").length]]
+    : isAdjudicator(state.role)
+      ? [["Assignments", records("assignments").filter(item => item.status === "active").length], ["Submitted sheets", records("submissions").length], ["Pending sync", state.pendingWrites]]
+      : [["Competitions", records("competitions").length], ["Registered couples", records("couples").length], ["Adjudicators", records("users").filter(user => ["judge", "adjudicator"].includes(user.role)).length], ["Pending sync", state.pendingWrites]];
+  const quickLinks = state.role === "coach"
+    ? ["couples", "passport", "viewer"]
+    : isAdjudicator(state.role)
+      ? ["judge", "sync", "passport", "viewer"]
+      : ["competitions", "couples", "assignments", "results"];
+  const heading = state.role === "coach"
+    ? "Coach workspace"
+    : isAdjudicator(state.role)
+      ? "Adjudicator workspace"
+      : state.role === "tournamentManager"
+        ? "Tournament management"
+        : "System administration";
+  setPage("dashboard", `<div class="heading"><div><small>${escapeHtml(roleLabel(state.role).toUpperCase())} PANEL</small><h1>${heading}</h1><p>Welcome, ${escapeHtml(displayName(state.user))}. Your panel shows tools for your assigned role.</p></div>${isManager ? button("+ Create competition", "create", 'data-type="competition"') : state.role === "coach" ? button("+ Register couple", "create", 'data-type="couple"') : ""}</div><div class="stats">${stats.map(([label, count]) => `<article><label>${label}</label><strong>${count}</strong></article>`).join("")}</div><div class="notice">${state.role === "coach" ? "Register your couples and follow entry approval and published results here." : isAdjudicator(state.role) ? "Open your assigned sessions to enter and submit judging sheets." : "Manage competitions, entries, officials, and published results for your event."}</div><div class="shortcuts">${quickLinks.map(id => `<button data-goto="${id}"><b>${names[id]}</b><small>Open ${names[id].toLowerCase()}</small></button>`).join("")}</div>`);
 }
 
 function renderCompetitions() {
-  const rows = records("competitions").map(item => `<tr><td><b>${escapeHtml(item.name)}</b></td><td>${escapeHtml(item.venue)}</td><td>${escapeHtml(item.startDate)} – ${escapeHtml(item.endDate)}</td><td>${records("couples").filter(couple => couple.competitionId === item.id).length}</td><td><span class="pill blue">${escapeHtml(item.status)}</span></td><td>${state.role === "admin" ? rowActions("competition", item) : ""}</td></tr>`).join("");
-  setPage("competitions", `<div class="heading"><div><small>EVENT MANAGEMENT</small><h1>Competitions</h1><p>Create and manage competition events.</p></div>${state.role === "admin" ? button("+ Create competition", "create", 'data-type="competition"') : ""}</div><div class="toolbar"><input id="compSearch" placeholder="Search competitions"><select id="compFilter"><option value="">All statuses</option>${["draft", "scheduled", "ongoing", "completed"].map(value => `<option>${value}</option>`).join("")}</select></div><article class="card tablecard">${table(["COMPETITION", "VENUE", "DATES", "ENTRIES", "STATUS", ""], rows, "No competitions configured.", "compTable")}</article>`);
+  const canManage = canManageEvents(state.role);
+  const rows = records("competitions").map(item => `<tr><td><b>${escapeHtml(item.name)}</b></td><td>${escapeHtml(item.venue)}</td><td>${escapeHtml(item.startDate)} – ${escapeHtml(item.endDate)}</td><td>${records("couples").filter(couple => couple.competitionId === item.id).length}</td><td><span class="pill blue">${escapeHtml(item.status)}</span></td><td>${canManage ? rowActions("competition", item) : ""}</td></tr>`).join("");
+  setPage("competitions", `<div class="heading"><div><small>EVENT MANAGEMENT</small><h1>Competitions</h1><p>Create and manage competition events.</p></div>${canManage ? button("+ Create competition", "create", 'data-type="competition"') : ""}</div><div class="toolbar"><input id="compSearch" placeholder="Search competitions"><select id="compFilter"><option value="">All statuses</option>${["draft", "scheduled", "ongoing", "completed"].map(value => `<option>${value}</option>`).join("")}</select></div><article class="card tablecard">${table(["COMPETITION", "VENUE", "DATES", "ENTRIES", "STATUS", ""], rows, "No competitions configured.", "compTable")}</article>`);
 }
 
 function renderCategories() {
   const cards = records("categories").map(item => {
     const competition = records("competitions").find(record => record.id === item.competitionId);
     const rounds = records("rounds").filter(round => round.categoryId === item.id).sort((a, b) => a.order - b.order);
-    return `<article class="card cat"><span class="pill blue">${escapeHtml(item.style || "")}</span><h2>${escapeHtml(item.name)}</h2><p>${escapeHtml(item.ageGroup)} · ${escapeHtml(item.grade)}</p><p>${escapeHtml(competition?.name || "Competition not found")}</p><div class="chips">${escapeHtml((item.dances || []).join(" · "))}</div><div class="progresssteps">${rounds.map(round => escapeHtml(round.name)).join(" — ") || "No rounds configured"}</div>${state.role === "admin" ? rowActions("category", item) : ""}</article>`;
+    return `<article class="card cat"><span class="pill blue">${escapeHtml(item.style || "")}</span><h2>${escapeHtml(item.name)}</h2><p>${escapeHtml(item.ageGroup)} · ${escapeHtml(item.grade)}</p><p>${escapeHtml(competition?.name || "Competition not found")}</p><div class="chips">${escapeHtml((item.dances || []).join(" · "))}</div><div class="progresssteps">${rounds.map(round => escapeHtml(round.name)).join(" — ") || "No rounds configured"}</div>${canManageEvents(state.role) ? rowActions("category", item) : ""}</article>`;
   }).join("");
-  const rounds = records("rounds").map(round => `<div class="lineitem"><b>${escapeHtml(round.name)}</b><span>${escapeHtml(round.type)} · ${escapeHtml(records("categories").find(category => category.id === round.categoryId)?.name || "")}</span>${state.role === "admin" ? rowActions("round", round) : ""}</div>`).join("");
-  setPage("categories", `<div class="heading"><div><small>COMPETITION SETUP</small><h1>Categories & Rounds</h1><p>Configure dance styles, ages, rounds, and recalls.</p></div>${state.role === "admin" ? `<div>${button("+ Add category", "create", 'data-type="category"')} ${button("+ Add round", "create", 'data-type="round"')}</div>` : ""}</div><div class="categorygrid">${cards || '<p class="empty">No categories configured.</p>'}</div><article class="card"><h2>Rounds</h2>${rounds || '<p class="empty">No rounds configured.</p>'}</article>`);
+  const rounds = records("rounds").map(round => `<div class="lineitem"><b>${escapeHtml(round.name)}</b><span>${escapeHtml(round.type)} · ${escapeHtml(records("categories").find(category => category.id === round.categoryId)?.name || "")}</span>${canManageEvents(state.role) ? rowActions("round", round) : ""}</div>`).join("");
+  setPage("categories", `<div class="heading"><div><small>COMPETITION SETUP</small><h1>Categories & Rounds</h1><p>Configure dance styles, ages, rounds, and recalls.</p></div>${canManageEvents(state.role) ? `<div>${button("+ Add category", "create", 'data-type="category"')} ${button("+ Add round", "create", 'data-type="round"')}</div>` : ""}</div><div class="categorygrid">${cards || '<p class="empty">No categories configured.</p>'}</div><article class="card"><h2>Rounds</h2>${rounds || '<p class="empty">No rounds configured.</p>'}</article>`);
 }
 
 function renderCouples() {
   const rows = records("couples").map(item => {
     const category = records("categories").find(record => record.id === item.categoryId);
-    return `<tr><td><b>#${escapeHtml(item.coupleNumber)}</b></td><td>${escapeHtml(item.leader)}</td><td>${escapeHtml(item.follower)}</td><td>${escapeHtml(category?.name || "")}</td><td>${escapeHtml(item.club)}</td><td>${escapeHtml(item.status)}</td><td>${item.checkedIn ? "Checked in" : "Not checked in"}</td><td>${state.role === "admin" ? `${rowActions("couple", item)} <button class="outline small" data-action="make-qr" data-id="${idLabel(item.id)}">QR</button>` : ""}</td></tr>`;
+    const coachEdit = state.role === "coach" && item.coachUid === state.user.uid && item.status === "pending"
+      ? `<button class="outline small" data-action="edit" data-type="couple" data-id="${idLabel(item.id)}">Edit</button>`
+      : "";
+    const managerActions = canManageEvents(state.role)
+      ? `${rowActions("couple", item)} <button class="outline small" data-action="make-qr" data-id="${idLabel(item.id)}">QR</button>`
+      : "";
+    return `<tr><td><b>#${escapeHtml(item.coupleNumber)}</b></td><td>${escapeHtml(item.leader)}</td><td>${escapeHtml(item.follower)}</td><td>${escapeHtml(category?.name || "")}</td><td>${escapeHtml(item.club)}</td><td>${escapeHtml(item.status)}</td><td>${item.checkedIn ? "Checked in" : "Not checked in"}</td><td>${managerActions}${coachEdit}</td></tr>`;
   }).join("");
-  setPage("couples", `<div class="heading"><div><small>REGISTRATION</small><h1>Couples & Entries</h1><p>Manage athlete partnerships and event registrations.</p></div>${state.role === "admin" ? button("+ Register couple", "create", 'data-type="couple"') : ""}</div><div class="toolbar"><input id="coupleSearch" placeholder="Search couple or athlete"></div><article class="card tablecard">${table(["COUPLE", "LEADER", "FOLLOWER", "CATEGORY", "CLUB", "REGISTRATION", "CHECK-IN", ""], rows, "No couples registered.", "coupleTable")}</article>`);
+  setPage("couples", `<div class="heading"><div><small>${state.role === "coach" ? "COACH PANEL" : "REGISTRATION"}</small><h1>${state.role === "coach" ? "My Couples & Entries" : "Couples & Entries"}</h1><p>${state.role === "coach" ? "Register your teams and track entry approval." : "Manage athlete partnerships and event registrations."}</p></div>${canManageEvents(state.role) || state.role === "coach" ? button("+ Register couple", "create", 'data-type="couple"') : ""}</div><div class="toolbar"><input id="coupleSearch" placeholder="Search couple or athlete"></div><article class="card tablecard">${table(["COUPLE", "LEADER", "FOLLOWER", "CATEGORY", "CLUB", "REGISTRATION", "CHECK-IN", ""], rows, "No couples registered.", "coupleTable")}</article>`);
 }
 
 function renderAssignments() {
-  const rows = records("assignments").map(item => `<tr><td>${escapeHtml(records("users").find(user => user.id === item.judgeUid)?.displayName || item.judgeUid)}</td><td>${escapeHtml(item.panel)}</td><td>${escapeHtml(records("categories").find(category => category.id === item.categoryId)?.name || "")}</td><td>${escapeHtml(records("rounds").find(round => round.id === item.roundId)?.name || "")}</td><td>${escapeHtml(item.status || "active")}</td><td>${escapeHtml(item.id)}</td><td>${item.status === "active" ? `<button class="outline small danger" data-action="revoke-assignment" data-id="${idLabel(item.id)}">Revoke</button>` : ""}</td></tr>`).join("");
-  setPage("assignments", `<div class="heading"><div><small>OFFICIALS</small><h1>Judge Assignments</h1><p>Assign registered judges to event rounds.</p></div>${state.role === "admin" ? button("+ Assign judge", "create", 'data-type="assignment"') : ""}</div><article class="card tablecard">${table(["JUDGE", "PANEL", "CATEGORY", "ROUND", "STATUS", "ID", ""], rows)}</article>`);
+  const rows = records("assignments").map(item => `<tr><td>${escapeHtml(records("users").find(user => user.id === item.judgeUid)?.displayName || item.judgeUid)}</td><td>${escapeHtml(item.panel)}</td><td>${escapeHtml(records("categories").find(category => category.id === item.categoryId)?.name || "")}</td><td>${escapeHtml(records("rounds").find(round => round.id === item.roundId)?.name || "")}</td><td>${escapeHtml(item.status || "active")}</td><td>${escapeHtml(item.id)}</td><td>${canManageEvents(state.role) && item.status === "active" ? `<button class="outline small danger" data-action="revoke-assignment" data-id="${idLabel(item.id)}">Revoke</button>` : ""}</td></tr>`).join("");
+  setPage("assignments", `<div class="heading"><div><small>OFFICIALS</small><h1>Adjudicator Assignments</h1><p>Assign adjudicators to event rounds.</p></div>${canManageEvents(state.role) ? button("+ Assign adjudicator", "create", 'data-type="assignment"') : ""}</div><article class="card tablecard">${table(["ADJUDICATOR", "PANEL", "CATEGORY", "ROUND", "STATUS", "ID", ""], rows)}</article>`);
 }
 
 function renderUsers() {
-  const rows = records("users").map(item => `<tr><td>${escapeHtml(item.displayName)}</td><td>${escapeHtml(item.email)}</td><td><span class="pill ${item.role === "pending" ? "amber" : "blue"}">${escapeHtml(item.role)}</span></td><td>${rowActions("user", item)}</td></tr>`).join("");
+  const rows = records("users").map(item => `<tr><td>${escapeHtml(item.displayName)}</td><td>${escapeHtml(item.email)}</td><td><span class="pill ${item.role === "pending" ? "amber" : "blue"}">${escapeHtml(roleLabel(item.role))}</span></td><td><button class="outline small" data-action="edit" data-type="user" data-id="${idLabel(item.id)}">Change role</button></td></tr>`).join("");
   let page = document.getElementById("users");
   if (!page) {
     page = document.createElement("section");
@@ -317,7 +352,7 @@ function renderUsers() {
     page.className = "page";
     document.querySelector(".wrap").appendChild(page);
   }
-  page.innerHTML = `<div class="heading"><div><small>ADMINISTRATION</small><h1>User Accounts</h1><p>Approve registered accounts and assign least-privilege roles.</p></div></div><article class="card tablecard">${table(["NAME", "EMAIL", "ROLE", "ACTIONS"], rows, "No registered users.")}</article>`;
+  page.innerHTML = `<div class="heading"><div><small>ADMINISTRATION</small><h1>User Accounts</h1><p>Assign a role to each account. Everyone signs in through the same login form.</p></div></div><article class="card tablecard">${table(["NAME", "EMAIL", "ROLE", "ACTIONS"], rows, "No registered users.")}</article>`;
 }
 
 function renderPassport() {
@@ -335,7 +370,7 @@ function renderJudge() {
   if (selected) state.selectedAssignmentId = selected.id;
   const options = assignments.map(item => `<option value="${idLabel(item.id)}" ${item.id === selected?.id ? "selected" : ""}>${escapeHtml(records("categories").find(category => category.id === item.categoryId)?.name || "Category")} · ${escapeHtml(records("rounds").find(round => round.id === item.roundId)?.name || "Round")}</option>`).join("");
   if (!selected) {
-    setPage("judge", `<div class="heading"><div><small>JUDGING</small><h1>Judge Workspace</h1><p>Your account has no active round assignment.</p></div></div>`);
+    setPage("judge", `<div class="heading"><div><small>ADJUDICATOR</small><h1>Adjudicator Workspace</h1><p>Your account has no active round assignment.</p></div></div>`);
     return;
   }
   const round = records("rounds").find(item => item.id === selected.roundId);
@@ -368,7 +403,7 @@ function renderJudge() {
   const untieVote = mode === "ajs" && ["quarterfinal", "semifinal"].includes(round?.type)
     ? `<label>Advancement tie-break vote (if needed)<select name="untieVote"><option value="">No tie-break vote</option>${couples.map(couple => `<option value="${idLabel(couple.id)}">#${escapeHtml(couple.coupleNumber)}</option>`).join("")}</select></label>`
     : "";
-  setPage("judge", `<div class="heading"><div><small>JUDGING WORKSPACE</small><h1>Enter Judging Marks</h1><p>Each judge may submit one immutable sheet per assignment.</p></div></div><div class="toolbar"><select id="judgeAssignment">${options}</select></div><article class="card session"><div><label>${escapeHtml(competition?.name || "")}</label><h2>${escapeHtml(category?.name || "")}</h2><p>${escapeHtml(round?.name || "")} · ${escapeHtml(mode.toUpperCase())}</p></div><span class="pill ${navigator.onLine ? "green" : "amber"}">${navigator.onLine ? "Online" : "Offline"}</span></article>${alreadySubmitted ? '<div class="notice">A judging sheet has already been submitted for this assignment. Submitted sheets cannot be changed.</div>' : `<article class="card"><form id="judgeSubmission">${mode === "skating" && round?.type === "elimination" ? `<p>Select exactly ${quota} couples to recall.</p>` : ""}${untieVote}<div class="tablecard">${table(headers, inputRows, "No couples registered for this category.")}</div><div class="endrow"><small>Offline submissions use the browser’s local Firestore cache. Avoid shared or unlocked devices.</small><button class="primary" type="submit">Submit judging sheet</button></div></form></article>`}`);
+  setPage("judge", `<div class="heading"><div><small>ADJUDICATOR WORKSPACE</small><h1>Enter Judging Marks</h1><p>Each adjudicator may submit one immutable sheet per assignment.</p></div></div><div class="toolbar"><select id="judgeAssignment">${options}</select></div><article class="card session"><div><label>${escapeHtml(competition?.name || "")}</label><h2>${escapeHtml(category?.name || "")}</h2><p>${escapeHtml(round?.name || "")} · ${escapeHtml(mode.toUpperCase())}</p></div><span class="pill ${navigator.onLine ? "green" : "amber"}">${navigator.onLine ? "Online" : "Offline"}</span></article>${alreadySubmitted ? '<div class="notice">A judging sheet has already been submitted for this assignment. Submitted sheets cannot be changed.</div>' : `<article class="card"><form id="judgeSubmission">${mode === "skating" && round?.type === "elimination" ? `<p>Select exactly ${quota} couples to recall.</p>` : ""}${untieVote}<div class="tablecard">${table(headers, inputRows, "No couples registered for this category.")}</div><div class="endrow"><small>Offline submissions use the browser’s local Firestore cache. Avoid shared or unlocked devices.</small><button class="primary" type="submit">Submit judging sheet</button></div></form></article>`}`);
 }
 
 function renderSync() {
@@ -394,12 +429,12 @@ function renderResults() {
   const unresolvedData = result?.unresolvedTies?.length ? result.unresolvedTies : result?.unresolvedTie?.length ? [result.unresolvedTie] : [];
   let resolutionForm = "";
   const selectedCompetition = records("competitions").find(item => item.id === selected?.competitionId);
-  if (state.role === "admin" && selectedCompetition?.scoringMode === "skating" && result?.status !== "complete" && selected?.type === "elimination" && result?.unresolvedTie?.length) {
+  if (canManageEvents(state.role) && selectedCompetition?.scoringMode === "skating" && result?.status !== "complete" && selected?.type === "elimination" && result?.unresolvedTie?.length) {
     const cutoff = Math.min(...result.unresolvedTie.map(id => result.counts[id]));
     const higherCount = Object.values(result.counts).filter(count => count > cutoff).length;
     const slots = Number(selected.recallsRequired) - higherCount;
     resolutionForm = `<form id="adjudicationForm" class="card"><h3>Chairman recall decision</h3><p>Select exactly ${slots} couple(s) to advance.</p>${result.unresolvedTie.map(id => `<label><input type="checkbox" name="cutoff" value="${idLabel(id)}"> #${escapeHtml(records("couples").find(couple => couple.id === id)?.coupleNumber || id)}</label>`).join("")}<button class="primary" type="submit">Apply decision and recalculate</button></form>`;
-  } else if (state.role === "admin" && selectedCompetition?.scoringMode === "skating" && result?.status !== "complete" && unresolvedData.length) {
+  } else if (canManageEvents(state.role) && selectedCompetition?.scoringMode === "skating" && result?.status !== "complete" && unresolvedData.length) {
     resolutionForm = `<form id="adjudicationForm" class="card"><h3>Chairman tie decisions</h3><p>Choose the approved winner for each unresolved Skating tie.</p>${unresolvedData.map((tie, index) => {
       const candidates = tie.coupleIds || tie;
       const label = `${tie.danceId ? `${tie.danceId} · ` : ""}Place ${tie.place || index + 1}`;
@@ -437,12 +472,7 @@ function renderAll() {
 
 function go(id) {
   if (!names[id]) return;
-  const allowed = state.role === "admin"
-    ? true
-    : state.role === "judge"
-      ? ["dashboard", "passport", "judge", "sync", "viewer"].includes(id)
-      : id === "viewer";
-  if (!allowed) {
+  if (!canAccessPage(state.role, id)) {
     notify("Your role cannot access that page.", true);
     return;
   }
@@ -506,26 +536,39 @@ const schemas = {
   },
   user: {
     collection: "users", title: "User role",
-    fields: [["role", "Role", "select", ["pending", "judge", "admin"]]]
+    fields: [["role", "Role", "select", ["pending", "coach", "adjudicator", "tournamentManager", "admin"]]]
   }
 };
 
 function fieldOptions(field, selected) {
   const [key, , type, values] = field;
-  if (type === "competitions") return selectOptions(records("competitions"), item => item.name, selected);
+  if (type === "competitions") {
+    const competitions = state.role === "coach"
+      ? records("competitions").filter(item => item.status !== "completed")
+      : records("competitions");
+    return selectOptions(competitions, item => item.name, selected);
+  }
   if (type === "categories") return selectOptions(records("categories"), item => `${item.name} (${item.style})`, selected);
   if (type === "rounds") return selectOptions(records("rounds"), item => item.name, selected);
-  if (type === "judges") return selectOptions(records("users").filter(user => user.role === "judge"), item => `${item.displayName || item.email} — ${item.email}`, selected);
-  return values.map(value => `<option value="${idLabel(value)}" ${value === selected ? "selected" : ""}>${escapeHtml(value)}</option>`).join("");
+  if (type === "judges") return selectOptions(records("users").filter(user => isAdjudicator(user.role)), item => `${item.displayName || item.email} — ${item.email}`, selected);
+  return values.map(value => `<option value="${idLabel(value)}" ${value === selected ? "selected" : ""}>${escapeHtml(key === "role" ? roleLabel(value) : value)}</option>`).join("");
 }
 
 function openModal(type, id = "") {
   const schema = schemas[type];
-  if (!schema || state.role !== "admin") return;
+  const isCoachCouple = type === "couple" && state.role === "coach";
+  if (!schema || (!canManageEvents(state.role) && !isCoachCouple) || (type === "user" && state.role !== "admin")) return;
   const old = id ? records(schema.collection).find(item => item.id === id) : null;
+  if (isCoachCouple && old && (old.coachUid !== state.user.uid || old.status !== "pending")) {
+    notify("You can only edit your own pending couple registration.", true);
+    return;
+  }
+  const fields = isCoachCouple
+    ? schema.fields.filter(([key]) => key !== "status")
+    : schema.fields;
   state.editing = { type, id };
   document.getElementById("modalTitle").textContent = `${old ? "Edit" : "Create"} ${schema.title}`;
-  modalBody.innerHTML = `<form id="entityForm" class="fields">${schema.fields.map(field => {
+  modalBody.innerHTML = `<form id="entityForm" class="fields">${fields.map(field => {
     const [key, label, type, values] = field;
     const value = old?.[key] ?? (key === "ajsTolerance" ? AJS_TOLERANCE_DEFAULTS.worldOpen : "");
     if (type === "select" || ["competitions", "categories", "rounds", "judges"].includes(type)) {
@@ -533,7 +576,7 @@ function openModal(type, id = "") {
       return `<label>${escapeHtml(label)}<select name="${key}" ${required ? "required" : ""}><option value="">Choose</option>${fieldOptions(field, value)}</select></label>`;
     }
     return `<label>${escapeHtml(label)}<input name="${key}" type="${type === "number" ? "number" : type}" ${type === "number" ? 'min="0" step="0.1"' : ""} value="${escapeHtml(Array.isArray(value) ? value.join(", ") : value)}" ${type !== "number" || ["recallsRequired", "advancementLimit", "order"].includes(key) ? "required" : ""}></label>`;
-  }).join("")}</form><p class="modalnote">Data is stored in Firebase. New accounts remain pending until an administrator assigns a role.</p>`;
+  }).join("")}</form><p class="modalnote">${isCoachCouple ? "Your registration is submitted as pending for tournament manager approval." : "Data is stored in Firebase. New accounts remain pending until an administrator assigns a role."}</p>`;
   modal.classList.add("open");
 }
 
@@ -551,7 +594,7 @@ function assignedUids(categoryId, competitionId) {
 async function saveAssignment(data, oldId) {
   if (oldId) throw new Error("Existing assignments cannot be edited; create a replacement assignment.");
   const judge = records("users").find(user => user.id === data.judgeUid);
-  if (!judge || judge.role !== "judge") throw new Error("Choose a user already assigned the judge role.");
+  if (!judge || !isAdjudicator(judge.role)) throw new Error("Choose a user with the adjudicator role.");
   const competition = records("competitions").find(item => item.id === data.competitionId);
   const category = records("categories").find(item => item.id === data.categoryId && item.competitionId === data.competitionId);
   const round = records("rounds").find(item => item.id === data.roundId && item.categoryId === data.categoryId && item.competitionId === data.competitionId);
@@ -619,9 +662,17 @@ async function saveEntity() {
   if (!form.reportValidity()) return;
   const { type, id } = state.editing;
   const schema = schemas[type];
+  if (!canManageEvents(state.role) && !(state.role === "coach" && type === "couple")) {
+    throw new Error("Your role cannot save this record.");
+  }
+  if (type === "user" && state.role !== "admin") throw new Error("Only an administrator can change account roles.");
   const data = {};
-  for (const [key, , typeName] of schema.fields) {
-    const value = String(new FormData(form).get(key) || "").trim();
+  const fields = state.role === "coach" && type === "couple"
+    ? schema.fields.filter(([key]) => key !== "status")
+    : schema.fields;
+  const formData = new FormData(form);
+  for (const [key, , typeName] of fields) {
+    const value = String(formData.get(key) || "").trim();
     if (typeName === "number") data[key] = value === "" ? null : Number(value);
     else if (key === "dances") data[key] = value.split(",").map(item => item.trim()).filter(Boolean);
     else data[key] = value;
@@ -637,22 +688,49 @@ async function saveEntity() {
     return;
   }
   if (type === "user") {
+    if (!["pending", "coach", "adjudicator", "tournamentManager", "admin"].includes(data.role)) {
+      throw new Error("Choose a valid system role.");
+    }
     await updateDoc(doc(db, "users", id), { role: data.role, updatedAt: serverTimestamp() });
     closeModal();
     notify("User role updated.");
     return;
   }
   if (type === "category") data.assignedJudgeUids = assignedUids(id, data.competitionId);
-  if (type === "round" || type === "couple") data.assignedJudgeUids = assignedUids(data.categoryId, data.competitionId);
+  if (type === "round") data.assignedJudgeUids = assignedUids(data.categoryId, data.competitionId);
+  if (type === "couple" && state.role === "coach") {
+    const category = records("categories").find(item => item.id === data.categoryId && item.competitionId === data.competitionId);
+    if (!category) throw new Error("Choose a category belonging to the selected competition.");
+    data.coachUid = state.user.uid;
+    data.status = "pending";
+    data.assignedJudgeUids = [];
+  } else if (type === "couple") {
+    data.assignedJudgeUids = assignedUids(data.categoryId, data.competitionId);
+  }
   if (type === "competition") data.assignedJudgeUids = id ? assignedUids("", id) : [];
   const ref = schema.collection;
-  if (id) await updateDoc(doc(db, ref, id), { ...data, updatedAt: serverTimestamp() });
+  if (id && state.role === "coach" && type === "couple") {
+    const existing = records("couples").find(item => item.id === id);
+    if (!existing || existing.coachUid !== state.user.uid || existing.status !== "pending") {
+      throw new Error("You can only edit your own pending registrations.");
+    }
+    await updateDoc(doc(db, ref, id), {
+      coupleNumber: data.coupleNumber,
+      leader: data.leader,
+      follower: data.follower,
+      club: data.club,
+      updatedAt: serverTimestamp()
+    });
+  } else if (id) await updateDoc(doc(db, ref, id), { ...data, updatedAt: serverTimestamp() });
   else await addDoc(collection(db, ref), { ...data, createdBy: state.user.uid, createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
   closeModal();
   notify(`${schema.title} saved.`);
 }
 
 async function removeEntity(type, id) {
+  if (!canManageEvents(state.role) || type === "user" && state.role !== "admin") {
+    throw new Error("Your role cannot delete this record.");
+  }
   const schema = schemas[type];
   const dependencies = type === "competition"
     ? ["categories", "couples", "rounds", "assignments", "submissions", "results", "publicResults"].some(name => records(name).some(item => item.competitionId === id))
@@ -719,7 +797,7 @@ function parseJudgeForm(form, assignment) {
 }
 
 function submitJudgeForm(form) {
-  if (state.role !== "judge") throw new Error("Only assigned judges can submit marks.");
+  if (!isAdjudicator(state.role)) throw new Error("Only assigned adjudicators can submit marks.");
   const assignment = records("assignments").find(item => item.id === state.selectedAssignmentId);
   if (!assignment) throw new Error("Choose an active judge assignment.");
   const { marks, scoringMode } = parseJudgeForm(form, assignment);
@@ -756,7 +834,7 @@ async function hashToken(token) {
 
 async function makeQr(coupleId) {
   const couple = records("couples").find(item => item.id === coupleId);
-  if (!couple || state.role !== "admin") throw new Error("Only administrators can issue registration QR codes.");
+  if (!couple || !canManageEvents(state.role)) throw new Error("Only tournament managers can issue registration QR codes.");
   const token = crypto.randomUUID();
   const tokenHash = await hashToken(token);
   await setDoc(doc(db, "qrTokens", tokenHash), {
@@ -776,7 +854,7 @@ async function makeQr(coupleId) {
 }
 
 async function verifyQr(value) {
-  if (state.role !== "admin") throw new Error("Only administrators can verify check-ins.");
+  if (!canManageEvents(state.role)) throw new Error("Only tournament managers can verify check-ins.");
   const token = value.trim().replace(/^dancescore:\/\/checkin\//, "");
   if (!token) throw new Error("Enter or scan a QR token.");
   const tokenHash = await hashToken(token);
@@ -868,6 +946,7 @@ function calculateSelectedRound(roundId, resolutions = {}) {
 }
 
 async function calculateAndSaveResults(resolutions = {}) {
+  if (!canManageEvents(state.role)) throw new Error("Only tournament managers can calculate results.");
   const roundId = document.getElementById("resultRound")?.value || state.selectedRoundId;
   const result = calculateSelectedRound(roundId, resolutions);
   state.calculated = result;
@@ -879,6 +958,7 @@ async function calculateAndSaveResults(resolutions = {}) {
 }
 
 async function publishResults() {
+  if (!canManageEvents(state.role)) throw new Error("Only tournament managers can publish results.");
   const result = state.calculated;
   if (!result || result.status !== "complete") throw new Error("Resolve all ties and calculate complete results before publishing.");
   const round = records("rounds").find(item => item.id === result.roundId);
@@ -931,7 +1011,7 @@ async function handleAction(button) {
   } else if (action === "make-qr") {
     await makeQr(button.dataset.id);
   } else if (action === "start-scan") {
-    if (state.role !== "admin") throw new Error("Administrator access is required.");
+    if (!canManageEvents(state.role)) throw new Error("Tournament manager access is required.");
     state.qrScanner ||= new Html5Qrcode("qrReader");
     await state.qrScanner.start({ facingMode: "environment" }, { fps: 10, qrbox: 240 }, text => {
       state.qrScanner.stop().catch(error => console.error("Unable to stop QR scanner:", error));

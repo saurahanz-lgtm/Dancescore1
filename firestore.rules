@@ -19,22 +19,57 @@ service cloud.firestore {
       return signedIn() && role() == 'admin';
     }
 
-    function isJudge() {
-      return signedIn() && role() == 'judge';
+    function isTournamentManager() {
+      return signedIn() && role() == 'tournamentManager';
+    }
+
+    function canManageEvents() {
+      return isAdmin() || isTournamentManager();
+    }
+
+    function isAdjudicator() {
+      return signedIn() && role() in ['adjudicator', 'judge'];
+    }
+
+    function isCoach() {
+      return signedIn() && role() == 'coach';
     }
 
     function assigned(data) {
-      return isJudge()
+      return isAdjudicator()
         && data.assignedJudgeUids is list
         && request.auth.uid in data.assignedJudgeUids;
     }
 
     function ownsSubmission(data) {
-      return isJudge() && data.judgeUid == request.auth.uid;
+      return isAdjudicator() && data.judgeUid == request.auth.uid;
+    }
+
+    function validCoachRegistration(data) {
+      return isCoach()
+        && data.keys().hasOnly([
+          'competitionId', 'categoryId', 'coupleNumber', 'leader', 'follower', 'club',
+          'coachUid', 'status', 'assignedJudgeUids', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.coachUid == request.auth.uid
+        && data.createdBy == request.auth.uid
+        && data.competitionId is string
+        && data.categoryId is string
+        && data.coupleNumber is string
+        && data.leader is string
+        && data.follower is string
+        && data.club is string
+        && data.status == 'pending'
+        && data.assignedJudgeUids is list
+        && data.assignedJudgeUids.size() == 0
+        && exists(/databases/$(database)/documents/competitions/$(data.competitionId))
+        && get(/databases/$(database)/documents/competitions/$(data.competitionId)).data.status != 'completed'
+        && exists(/databases/$(database)/documents/categories/$(data.categoryId))
+        && get(/databases/$(database)/documents/categories/$(data.categoryId)).data.competitionId == data.competitionId;
     }
 
     match /users/{uid} {
-      allow read: if isAdmin() || (signedIn() && request.auth.uid == uid);
+      allow read: if canManageEvents() || (signedIn() && request.auth.uid == uid);
       allow create: if signedIn()
         && request.auth.uid == uid
         && request.resource.data.role == 'pending'
@@ -48,32 +83,44 @@ service cloud.firestore {
     }
 
     match /competitions/{id} {
-      allow read: if isAdmin() || assigned(resource.data);
-      allow create, update, delete: if isAdmin();
+      allow read: if canManageEvents() || assigned(resource.data) || isCoach();
+      allow create, update, delete: if canManageEvents();
     }
 
     match /categories/{id} {
-      allow read: if isAdmin() || assigned(resource.data);
-      allow create, update, delete: if isAdmin();
+      allow read: if canManageEvents() || assigned(resource.data) || isCoach();
+      allow create, update, delete: if canManageEvents();
     }
 
     match /couples/{id} {
-      allow read: if isAdmin() || assigned(resource.data);
-      allow create, update, delete: if isAdmin();
+      allow read: if canManageEvents()
+        || assigned(resource.data)
+        || (isCoach() && resource.data.coachUid == request.auth.uid);
+      allow create: if canManageEvents() || validCoachRegistration(request.resource.data);
+      allow update: if canManageEvents()
+        || (isCoach()
+          && resource.data.coachUid == request.auth.uid
+          && resource.data.status == 'pending'
+          && request.resource.data.status == 'pending'
+          && request.resource.data.coachUid == request.auth.uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'coupleNumber', 'leader', 'follower', 'club', 'updatedAt'
+          ]));
+      allow delete: if canManageEvents();
     }
 
     match /rounds/{id} {
-      allow read: if isAdmin() || assigned(resource.data);
-      allow create, update, delete: if isAdmin();
+      allow read: if canManageEvents() || assigned(resource.data);
+      allow create, update, delete: if canManageEvents();
     }
 
     match /assignments/{id} {
-      allow read: if isAdmin() || (isJudge() && resource.data.judgeUid == request.auth.uid);
-      allow create, update, delete: if isAdmin();
+      allow read: if canManageEvents() || (isAdjudicator() && resource.data.judgeUid == request.auth.uid);
+      allow create, update, delete: if canManageEvents();
     }
 
     match /submissions/{id} {
-      allow read: if isAdmin() || ownsSubmission(resource.data);
+      allow read: if canManageEvents() || ownsSubmission(resource.data);
       allow create: if ownsSubmission(request.resource.data)
         && request.resource.data.status == 'submitted'
         && request.resource.data.assignmentId is string
@@ -85,25 +132,25 @@ service cloud.firestore {
     }
 
     match /results/{id} {
-      allow read, write: if isAdmin();
+      allow read, write: if canManageEvents();
     }
 
     match /publicResults/{id} {
       allow read: if true;
-      allow create, update, delete: if isAdmin();
+      allow create, update, delete: if canManageEvents();
     }
 
     match /qrTokens/{id} {
-      allow read, write: if isAdmin();
+      allow read, write: if canManageEvents();
     }
 
     match /checkins/{id} {
-      allow read, write: if isAdmin();
+      allow read, write: if canManageEvents();
     }
 
     match /auditLogs/{id} {
-      allow read: if isAdmin();
-      allow create: if isAdmin() || (isJudge() && request.resource.data.actorUid == request.auth.uid);
+      allow read: if canManageEvents();
+      allow create: if canManageEvents() || (isAdjudicator() && request.resource.data.actorUid == request.auth.uid);
       allow update, delete: if false;
     }
 

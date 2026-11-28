@@ -12,11 +12,12 @@
       <div class="brand"><b class="logo">D</b><div><strong>DanceScore</strong><small>Competition Suite</small></div></div>
       <div class="workspace">DANCESCORE WORKSPACE <span>●</span></div>
       <nav id="nav">
-        <p>OVERVIEW</p><button class="active" data-page="dashboard">▦　Dashboard</button>
-        <p>COMPETITION</p><button data-page="competitions">▤　Competitions</button><button data-page="categories">◇　Categories & Rounds</button><button data-page="couples">♧　Couples & Entries</button><button data-page="assignments">♙　Judge Assignments</button>
-        <p>ATHLETE SERVICES</p><button data-page="passport">▣　Performance Passport</button><button data-page="verification">▦　QR Verification</button>
-        <p>JUDGING</p><button data-page="judge">✎　Judge Workspace</button><button data-page="sync">↻　Offline Sync Center</button>
-        <p>RESULTS</p><button data-page="results">▥　Results & Rankings</button><button data-page="viewer">◉　Public Viewer</button>
+        <p data-nav-group="overview">OVERVIEW</p><button class="active" data-page="dashboard">▦　Dashboard</button>
+        <p data-nav-group="competition">COMPETITION</p><button data-page="competitions">▤　Competitions</button><button data-page="categories">◇　Categories & Rounds</button><button data-page="couples">♧　Couples & Entries</button><button data-page="assignments">♙　Adjudicator Assignments</button>
+        <p data-nav-group="athlete">ATHLETE SERVICES</p><button data-page="passport">▣　Performance Passport</button><button data-page="verification">▦　QR Verification</button>
+        <p data-nav-group="judging">JUDGING</p><button data-page="judge">✎　Adjudicator Workspace</button><button data-page="sync">↻　Offline Sync Center</button>
+        <p data-nav-group="results">RESULTS</p><button data-page="results">▥　Results & Rankings</button><button data-page="viewer">◉　Public Viewer</button>
+        <p data-nav-group="admin">ADMINISTRATION</p><button data-page="users">♙　User Accounts</button>
       </nav>
       <div class="profile"><span class="avatar">DS</span><div><b>Signed out</b><small>DanceScore</small></div></div>
     </aside>
@@ -34,6 +35,7 @@
         <section class="page" id="sync"></section>
         <section class="page" id="results"></section>
         <section class="page" id="viewer"></section>
+        <section class="page" id="users"></section>
       </div>
       <footer>DanceScore · Competition management <span>Powered by Firebase</span></footer>
     </main>
