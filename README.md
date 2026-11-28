@@ -1,30 +1,61 @@
-# DanceScore — Phase 3 UI/UX Prototype
+# DanceScore
 
-## Run
-Extract the ZIP and open `index.html` in a modern browser. A static local server (such as VS Code Live Server) is recommended.
+DanceScore is a Firebase-backed competition management application built with Vite, Firebase Authentication, and Cloud Firestore.
 
-## Included
-- Dashboard
-- Competitions
-- Categories & Rounds (Latin / Standard filter)
-- Couples & Entries (search)
-- Judge Assignments
-- Athlete Performance Passport
-- QR Verification (simulated)
-- Judge Workspace (recall, ranking, four-component sheets)
-- Offline Sync Center
-- Results & Rankings
-- Public Viewer
-- Bilingual preset help assistant (English / Filipino), limited to navigation and system guidance
+## Run locally
 
-## Interactions
-Navigation, responsive mobile sidebar, modal forms, search and status filtering, category-style filtering, judge-sheet tabs, bilingual preset help assistant, and simulated QR/sync/result feedback.
+Requirements: Node.js 20 or newer and npm.
 
-## Explicit limitations
-This is a front-end-only prototype using HTML, CSS, and Vanilla JavaScript. The help assistant uses preset local responses; it is not connected to an AI service and must not advise on judging decisions. It does not connect Firebase, use Authentication/Firestore/Storage/Cloud Functions, access a camera, persist data, implement an actual offline queue, or calculate official results. All displayed names, records, marks, and rankings are sample UI content. The Skating System and any four-component calculation rules are not implemented or validated.
+```powershell
+npm install
+npm run dev
+```
 
-## Phase 4 review corrections
-- Added English / Filipino system-navigation assistant with explicit no-scoring-advice boundary.
-- Corrected the four-component judging sheet table structure so the status column matches its header.
-- Added a visible judge submission workflow guide.
-- QR verification, offline synchronization, and result publication remain clearly marked as simulations / review-only.
+Run the scoring tests and create a production build:
+
+```powershell
+npm test
+npm run build
+```
+
+Vite writes the deployable site to `dist/`.
+
+## Firebase setup
+
+The client configuration is in `js/firebase.js` and points to the `dancescore-7022d` Firebase project. Firebase web configuration is public client configuration, not a server credential. Restrict its API key to the intended Firebase APIs and domains in Google Cloud.
+
+1. In Firebase Console, enable **Authentication → Email/Password**.
+2. Confirm the default Cloud Firestore database exists.
+3. After reviewing the access policy, deploy Firestore rules and Hosting:
+
+   ```powershell
+   firebase use dancescore-7022d
+   firebase deploy --only firestore:rules,hosting
+   ```
+
+4. Open the hosted site and register the first account.
+5. In Firestore Console, open `users/{that account's UID}` and change `role` from `pending` to `admin`. New registrations are pending and cannot access competition data until an admin assigns `judge` or `admin`.
+6. Sign in again. The administrator can then create competitions, categories, rounds, registrations, judge accounts/assignments, and publish results.
+
+Deploying Firestore rules changes access to production data. Review `firestore.rules` and test the policy before deployment. Never promote an account to administrator unless its identity has been verified.
+
+## Workflows
+
+- Email/password sign-in and pending-account approval.
+- Role-gated admin and judge areas.
+- Competition, category, round, couple, and judge-assignment management.
+- Judge submissions saved as immutable Firestore documents; a judge can submit once per assignment. Firestore local persistence queues writes while offline and synchronizes them when online.
+- QR registration tokens are stored as SHA-256 hashes, and check-in consumes each token transactionally.
+- Results are calculated from submissions, can be published to the public results page, and can be reviewed in the athlete passport.
+- Scoring modes: Skating, AJS, and Breaking.
+
+## Scoring assumptions
+
+Scoring behavior is implemented in `js/scoring.js` and covered by `npm test`. AJS outlier tolerance defaults to 1.2 for championship competitions and 1.5 for world-open competitions. Breaking ballots distribute 20% to each of five criteria. These interpretations reflect the requirements provided for this project and have not been independently certified against current official rulebooks. Confirm the competition's governing rules before using calculated results officially.
+
+## Security and operations
+
+- Firestore rules deny access by default, restrict judge reads to assigned event data, and prohibit updating or deleting judging submissions.
+- The initial administrator role must be granted manually in Firestore Console.
+- Firebase client persistence stores data in the browser's local storage database; use a trusted device and sign out on shared devices.
+- Do not commit Firebase service-account keys or other server credentials. This browser app does not require them.

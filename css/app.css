@@ -1,0 +1,31 @@
+.auth-screen{position:fixed;inset:0;z-index:100;display:grid;place-items:center;background:var(--bg);padding:20px;overflow:auto}
+.auth-card{width:min(440px,100%);background:#fff;border:1px solid var(--line);border-radius:12px;padding:24px;box-shadow:0 18px 55px #17233d1c}
+.auth-card h1{font:800 24px Manrope;margin:22px 0 7px}
+.auth-card>p{color:#778397;font-size:12px;line-height:1.55}
+.auth-card form{display:grid;gap:12px;margin:18px 0}
+.auth-card label{display:grid;gap:5px;color:#66738a;font-size:10px;font-weight:700}
+.auth-card input,.auth-card select{width:100%;border:1px solid #dfe4ec;border-radius:6px;padding:11px;font-size:12px}
+.auth-card .auth-error{min-height:18px;color:#bb4148}
+.auth-card .auth-email{font-weight:700;color:var(--ink)}
+.text-button{border:0;background:transparent;color:var(--blue);font-size:10px;font-weight:700;padding:8px;cursor:pointer}
+.auth-card .text-button{display:block;width:100%;margin-bottom:8px}
+.wide{width:100%}
+.small{font-size:9px;padding:6px 8px;margin-right:4px}
+.danger{color:#ae3e49;border-color:#f0d7da}
+.empty{color:#8993a5;text-align:center;padding:22px}
+.tablecard{overflow:auto}
+.tablecard table{min-width:680px}
+.tablecard input,.tablecard select{max-width:140px;padding:7px;border:1px solid #dfe4ec;border-radius:5px}
+.fields textarea{display:block;width:100%;min-height:70px;margin-top:5px;border:1px solid #dfe4ec;border-radius:6px;padding:9px;font:inherit}
+.modalnote{line-height:1.6}
+.toast.error{background:#9e343c}
+.qr-reader{min-height:220px;border:1px dashed #c8d4e7;border-radius:8px;margin:12px 0;padding:8px}
+.qr-reader video{max-width:100%;border-radius:6px}
+.qr-reader__dashboard_section_csr button{padding:8px}
+.warn{color:#a86b12}
+.warn pre{white-space:pre-wrap;overflow-wrap:anywhere}
+.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+.profile .text-button{margin-left:auto}
+.profile{gap:9px}
+.shortcuts button{cursor:pointer}
+button:disabled{opacity:.5;cursor:not-allowed}

@@ -1,13 +1,14 @@
 {
+  "firestore": {
+    "rules": "firestore.rules",
+    "indexes": "firestore.indexes.json"
+  },
   "hosting": {
     "site": "dancescore-7022d",
-    "public": ".",
+    "public": "dist",
     "ignore": [
       "firebase.json",
-      "firebase-debug.log",
-      ".git/**",
-      "**/.*",
-      "**/node_modules/**"
+      "**/.*"
     ]
   }
 }

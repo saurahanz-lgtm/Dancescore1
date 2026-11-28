@@ -1,0 +1,114 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function profileExists() {
+      return signedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function role() {
+      return profileExists()
+        ? get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role
+        : 'pending';
+    }
+
+    function isAdmin() {
+      return signedIn() && role() == 'admin';
+    }
+
+    function isJudge() {
+      return signedIn() && role() == 'judge';
+    }
+
+    function assigned(data) {
+      return isJudge()
+        && data.assignedJudgeUids is list
+        && request.auth.uid in data.assignedJudgeUids;
+    }
+
+    function ownsSubmission(data) {
+      return isJudge() && data.judgeUid == request.auth.uid;
+    }
+
+    match /users/{uid} {
+      allow read: if isAdmin() || (signedIn() && request.auth.uid == uid);
+      allow create: if signedIn()
+        && request.auth.uid == uid
+        && request.resource.data.role == 'pending'
+        && request.resource.data.email == request.auth.token.email;
+      allow update: if isAdmin()
+        || (signedIn()
+          && request.auth.uid == uid
+          && request.resource.data.role == resource.data.role
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['displayName', 'updatedAt']));
+      allow delete: if isAdmin();
+    }
+
+    match /competitions/{id} {
+      allow read: if isAdmin() || assigned(resource.data);
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /categories/{id} {
+      allow read: if isAdmin() || assigned(resource.data);
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /couples/{id} {
+      allow read: if isAdmin() || assigned(resource.data);
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /rounds/{id} {
+      allow read: if isAdmin() || assigned(resource.data);
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /assignments/{id} {
+      allow read: if isAdmin() || (isJudge() && resource.data.judgeUid == request.auth.uid);
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /submissions/{id} {
+      allow read: if isAdmin() || ownsSubmission(resource.data);
+      allow create: if ownsSubmission(request.resource.data)
+        && request.resource.data.status == 'submitted'
+        && request.resource.data.assignmentId is string
+        && id == request.resource.data.assignmentId + '_' + request.auth.uid
+        && exists(/databases/$(database)/documents/assignments/$(request.resource.data.assignmentId))
+        && get(/databases/$(database)/documents/assignments/$(request.resource.data.assignmentId)).data.judgeUid == request.auth.uid
+        && get(/databases/$(database)/documents/assignments/$(request.resource.data.assignmentId)).data.status == 'active';
+      allow update, delete: if false;
+    }
+
+    match /results/{id} {
+      allow read, write: if isAdmin();
+    }
+
+    match /publicResults/{id} {
+      allow read: if true;
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /qrTokens/{id} {
+      allow read, write: if isAdmin();
+    }
+
+    match /checkins/{id} {
+      allow read, write: if isAdmin();
+    }
+
+    match /auditLogs/{id} {
+      allow read: if isAdmin();
+      allow create: if isAdmin() || (isJudge() && request.resource.data.actorUid == request.auth.uid);
+      allow update, delete: if false;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
